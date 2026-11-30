@@ -1,0 +1,14 @@
+# Weekly marketing report, from cron inside the container.
+#
+# Sunday 10:30 / 10:40 / 10:50 Asia/Dhaka = 04:30 / 04:40 / 04:50 UTC.
+# Written in UTC because the Dokploy host runs UTC; Bangladesh is UTC+6
+# with no DST so it never drifts. Nothing fires after 11:00 by design.
+# The first run sends management immediately, then the four company
+# editions 45s apart, finishing about 10:35. The later two are retries
+# and decline in a second once the week has gone.
+#
+# A log line goes to the container's stdout, so Dokploy's Logs tab
+# shows what each Sunday run did.
+30,40,50 4 * * 0 root php /app/app/cron/weekly-report.php >> /proc/1/fd/1 2>&1
+
+# Empty line at the end: cron ignores a file whose last line lacks one.
