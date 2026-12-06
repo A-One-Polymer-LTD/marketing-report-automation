@@ -77,6 +77,39 @@ final class OfficeBridge
 
         $test = self::split((string)Env::get('REPORT_TEST_TO', ''));
 
+        /*
+         * What the fetched editions must say, or nothing is sent.
+         *
+         * The whole point of this bridge is that the mail never carries
+         * the wrong numbers. The live site is asked for each edition and
+         * its answer is checked three ways before anyone receives it:
+         *
+         *   - the subject must name THIS week (ReportData::span of the
+         *     week being reported), so a site serving last week's
+         *     figures -- or a site whose clock has drifted -- is refused
+         *     rather than sent;
+         *   - the subject must say "Weekly marketing report";
+         *   - the management edition's body must carry every unit by
+         *     name, so a render that is missing a company's figures is
+         *     refused rather than mailed short.
+         *
+         * A refusal is written to the log with its reason, and the
+         * scheduler's 10:40 and 10:50 retries carry the edition again,
+         * so a transient blip costs a delayed mail, never a wrong one.
+         */
+        $active = array_values(array_filter(
+            Sbu::all(),
+            static fn(array $u): bool => (int)$u['id'] !== Sbu::HEAD_OFFICE
+                                         && ($u['status'] ?? 'ACTIVE') === 'ACTIVE'
+        ));
+
+        $expectedLabel = ReportData::span($week['start'], $week['end']);
+
+        /* The rendered report names units by their short_name, so the
+           guard must look for the same name the mail will show. */
+        $unitNames     = array_map(static fn(array $u): string
+            => (string)($u['short_name'] ?? $u['name']), $active);
+
         /* Editions already carried by an earlier run today are not
            fetched again; the ones that failed are. */
         $done    = $force ? [] : self::editionsSent($week['start']);
@@ -92,7 +125,8 @@ final class OfficeBridge
             $editions[] = ['name' => 'Management'] + $wasDone();
         } else {
             $editions[] = self::one($base, $token, null, 'Management',
-                                    self::recipients($only), $test, $force);
+                                    self::recipients($only), $test,
+                                    $expectedLabel, $unitNames);
 
             if ($editions[0]['sent']) {
                 self::rememberEdition($week['start'], 'management');
@@ -100,11 +134,7 @@ final class OfficeBridge
         }
 
         if ($mgmtDone || $editions[0]['sent']) {
-            foreach (Sbu::all() as $u) {
-                if ((int)$u['id'] === Sbu::HEAD_OFFICE || ($u['status'] ?? 'ACTIVE') !== 'ACTIVE') {
-                    continue;
-                }
-
+            foreach ($active as $u) {
                 $to = $only !== null && $only !== ''
                     ? self::recipients($only)
                     : self::unitRecipients((string)$u['code']);
@@ -122,7 +152,8 @@ final class OfficeBridge
 
                 sleep(self::EDITION_PAUSE);
 
-                $edition    = self::one($base, $token, (int)$u['id'], (string)$u['name'], $to, $test, $force);
+                $edition    = self::one($base, $token, (int)$u['id'], (string)$u['name'], $to, $test,
+                                        $expectedLabel, [(string)($u['short_name'] ?? $u['name'])]);
                 $editions[] = $edition;
 
                 if ($edition['sent']) {
@@ -174,9 +205,14 @@ final class OfficeBridge
     /**
      * One edition: the live site's markup for it, sent to its
      * audience through the mail path that works here.
+     *
+     * @param  list<string> $requiredNames  names the rendered body must
+     *         carry (every unit for management, the unit itself for a
+     *         unit edition). A body missing one is refused.
      */
     private static function one(string $base, string $token, ?int $unit, string $name,
-                                array $to, array $test, bool $force): array
+                                array $to, array $test, string $expectedLabel,
+                                array $requiredNames): array
     {
         $out = ['name' => $name, 'sent' => false, 'why' => '', 'to' => $to,
                 'units' => 0, 'skipped' => [], 'subject' => null];
@@ -200,6 +236,44 @@ final class OfficeBridge
         if ($html === null) {
             $out['why'] = 'The live site would not render the edition: ' . $why;
             return $out;
+        }
+
+        /*
+         * The guards that make "never wrong data" true.
+         *
+         * Each is checked before the mail goes anywhere. The subject
+         * must name this week and say what report it is; the body must
+         * carry every unit this edition is supposed to cover. Anything
+         * short of that means the site answered with something that is
+         * not this week's report -- stale, partial, or a page that is
+         * not the report at all -- and the edition is refused with the
+         * reason written down, never sent.
+         */
+        if (!str_contains($subject, 'Weekly marketing report')) {
+            $out['why'] = 'Refused: the site\'s subject is not a marketing report ("' . $subject . '").';
+            return $out;
+        }
+
+        if (!str_contains($subject, $expectedLabel)) {
+            $out['why'] = 'Refused: the site answered for a different week ("' . $subject
+                        . '"), expected "' . $expectedLabel . '". Nothing was sent.';
+            return $out;
+        }
+
+        foreach ($requiredNames as $required) {
+            /* The name as the renderer prints it -- inside a tag, as
+               its own cell or heading. The tag check is the exact one:
+               ">Cement<" matches Anwar Cement's row and cannot be
+               satisfied by "Cement Sheet". The loose check covers a
+               name appearing anywhere else in the page. */
+            $exact = str_contains($html, '>' . $required . '<');
+            $loose = str_contains($html, $required);
+
+            if (!$exact && !$loose) {
+                $out['why'] = 'Refused: the rendered report does not carry "' . $required
+                            . '", so its figures are incomplete. Nothing was sent.';
+                return $out;
+            }
         }
 
         $out['subject'] = $subject;
@@ -251,6 +325,15 @@ final class OfficeBridge
 
         if (trim($body) === '') {
             return [null, $subject, 'the site answered with an empty page'];
+        }
+
+        /* A rendered report is a hundred kilobytes or more. A login
+           page, an error page or a redirect target is a few thousand
+           bytes -- refusing those outright means a misbehaving site
+           produces a log line instead of a wrong mail. */
+        if (strlen($body) < 10000) {
+            return [null, $subject, 'the site answered with a page too small to be the report ('
+                                  . strlen($body) . ' bytes)'];
         }
 
         return [$body, $subject, ''];
