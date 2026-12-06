@@ -14,6 +14,11 @@
 # and php lives in /usr/local/bin, so a bare "php" answers
 # "/bin/sh: 1: php: not found" and three quiet Sunday runs send
 # nothing - which is exactly what happened on 2026-12-06.
+#
+# Where the figures come from is decided by REPORT_SOURCE in the
+# environment: "office" reads the report as rendered by the live
+# site (OFFICE_REPORT_BASE/OFFICE_REPORT_TOKEN), anything else
+# builds from this container's own database.
 30,40,50 4 * * 0 root /usr/local/bin/php /app/app/cron/weekly-report.php >> /proc/1/fd/1 2>&1
 
 # Empty line at the end: cron ignores a file whose last line lacks one.

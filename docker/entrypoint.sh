@@ -8,7 +8,7 @@ APP=/app
 # interchangeable: anything REPORT/MAIL/DB-related that is configured
 # for the app can be pointed at this service unchanged.
 if [ -n "${DB_HOST:-}" ]; then
-  env | grep -E '^(APP|SESSION|DB|PASSWORD_RESET|LOGIN|MAIL|REPORT|GEMINI|DEEPSEEK|CF|AI|FB|ROI|N8N|MAINTENANCE)_[A-Z0-9_]*=' | while IFS= read -r line; do
+  env | grep -E '^(APP|SESSION|DB|PASSWORD_RESET|LOGIN|MAIL|REPORT|OFFICE|GEMINI|DEEPSEEK|CF|AI|FB|ROI|N8N|MAINTENANCE)_[A-Z0-9_]*=' | while IFS= read -r line; do
     key=${line%%=*}
     val=${line#*=}
     val=${val#\"}

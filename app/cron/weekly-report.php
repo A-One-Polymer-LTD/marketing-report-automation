@@ -47,11 +47,20 @@ if (isset($args['history'])) {
 }
 
 try {
-    $result = ReportRunner::run(
-        isset($args['force']),
-        $args['to'] ?? null,
-        $args['date'] ?? null
-    );
+    /*
+     * Where the figures come from.
+     *
+     * REPORT_SOURCE=office (OFFICE_REPORT_BASE + OFFICE_REPORT_TOKEN
+     * set) reads the report as rendered by the live site, so the mail
+     * always carries the same numbers the screens show. Anything else
+     * builds from the database this container points at, which is the
+     * original behaviour and the day-this-is-the-live-site behaviour.
+     */
+    $fromOffice = strtolower((string)Env::get('REPORT_SOURCE', 'db')) === 'office';
+
+    $result = $fromOffice
+        ? OfficeBridge::run(isset($args['force']), $args['to'] ?? null, $args['date'] ?? null)
+        : ReportRunner::run(isset($args['force']), $args['to'] ?? null, $args['date'] ?? null);
 
     echo $result['sent'] ? "SENT\n" : "NOT SENT\n";
     echo '  week   ', $result['week'], PHP_EOL;
